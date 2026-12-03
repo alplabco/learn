@@ -183,7 +183,7 @@ class LearnTest(unittest.TestCase):
             pub_index = f.read()
         with open(os.path.join(self.public_dir, "how-kv-cache-and-quantization-work", "index.html"), encoding="utf-8") as f:
             pub_post = f.read()
-        for url in ("https://radar.alplab.co", "https://radar.alplab.co/models", "https://free.alplab.co", "https://alplab.co"):
+        for url in ("https://radar.alplab.co", "https://radar.alplab.co/models", "https://radar.alplab.co/tools", "https://free.alplab.co", "https://alplab.co"):
             self.assertIn(url, pub_index)
             self.assertIn(url, pub_post)
         self.assertIn('<a href="/" aria-current="page">Learn</a>', pub_index)
