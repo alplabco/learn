@@ -483,10 +483,13 @@ code {
 .foot-links a:hover { text-decoration: none; border-bottom-color: var(--paper); }
 .foot-sep { color: color-mix(in srgb, var(--paper) 45%, transparent); user-select: none; }
 
-@media (max-width: 720px) {
+@media (max-width: 960px) {
   .bar-inner { flex-wrap: wrap; padding-block: 6px; gap: 6px 12px; }
   .nav { gap: 12px; flex-wrap: wrap; }
   .controls { position: static; }
+}
+
+@media (max-width: 720px) {
   .stamp, .search kbd { display: none; }
   .search { max-width: none; }
   .figure { overflow-x: auto; }

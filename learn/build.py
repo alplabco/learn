@@ -444,7 +444,7 @@ def _footer(*, stamp: str, public: bool) -> str:
         '      <span class="brand-foot"><span translate="no">ALPLAB</span><span class="sq" aria-hidden="true"></span> LEARN</span>\n'
         f'      <span>{html.escape(stamp)}</span>\n'
         "    </div>\n"
-        '    <nav class="foot-links" aria-label="AlpLab ecosystem">\n'
+        '    <nav class="foot-links" aria-label="AlpLab ecosystem footer">\n'
         '      <a href="https://radar.alplab.co">Radar</a>\n'
         '      <a href="https://radar.alplab.co/models">Models</a>\n'
         '      <a href="https://radar.alplab.co/tools">Tools</a>\n'

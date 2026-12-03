@@ -58,7 +58,10 @@ class LearnTest(unittest.TestCase):
         self.assertEqual(build.verify_public_build(self.public_dir), [])
         self.assertFalse(os.path.exists(os.path.join(self.public_dir, "attention-basics")))
         with open(os.path.join(self.public_dir, "index.html"), encoding="utf-8") as f:
-            self.assertNotIn("learn.cli preview", f.read())
+            pub_index = f.read()
+        self.assertNotIn("learn.cli preview", pub_index)
+        self.assertEqual(pub_index.count('aria-label="AlpLab ecosystem"'), 1)
+        self.assertEqual(pub_index.count('aria-label="AlpLab ecosystem footer"'), 1)
         with open(os.path.join(self.public_dir, "feed.xml"), encoding="utf-8") as f:
             feed_empty = f.read()
             self.assertIn("<author><name>AlpLab</name></author>", feed_empty)
