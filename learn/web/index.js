@@ -10,7 +10,13 @@
 
   const cards = Array.from(list.querySelectorAll("li.post-card"));
   let activeTopic = "";
-  let query = "";
+  let query = qInput.value || "";
+
+  let emptyEl = document.createElement("li");
+  emptyEl.className = "empty-note";
+  emptyEl.hidden = true;
+  emptyEl.textContent = "No explainers match this filter.";
+  if (cards.length) list.appendChild(emptyEl);
 
   function applyFilter() {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -23,6 +29,9 @@
       const match = topicOk && textOk;
       card.hidden = !match;
       if (match) shown += 1;
+    }
+    if (cards.length) {
+      emptyEl.hidden = shown > 0;
     }
     if (countEl) {
       countEl.textContent = `${shown} explainer${shown === 1 ? "" : "s"}`;
@@ -57,4 +66,6 @@
       qInput.blur();
     }
   });
+
+  if (cards.length && query) applyFilter();
 })();

@@ -12,14 +12,6 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 from . import build
 
-LOCAL_CSP = (
-    "default-src 'none'; script-src 'self'; "
-    "style-src 'self' https://api.fontshare.com https://cdn.fontshare.com; "
-    "font-src https://cdn.fontshare.com https://api.fontshare.com; "
-    "img-src 'self' data:; "
-    "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-)
-
 
 def _post_meta_path(slug: str, posts_dir: str = build.POSTS_DIR) -> str:
     slug = slug.strip().lower()
@@ -146,7 +138,7 @@ class PreviewHandler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-store, max-age=0")
-        self.send_header("Content-Security-Policy", LOCAL_CSP)
+        self.send_header("Content-Security-Policy", build.CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -164,7 +156,6 @@ def cmd_preview(args: argparse.Namespace) -> None:
     except KeyboardInterrupt:
         print("\nstopped")
     finally:
-        srv.shutdown()
         srv.server_close()
 
 

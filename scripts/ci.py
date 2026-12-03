@@ -17,7 +17,10 @@ if str(ROOT) not in sys.path:
 from learn import build as learn_build  # noqa: E402
 
 PY_DIRS = ("learn", "tests", "scripts")
-_JS_STYLE_ATTR_RX = re.compile(r"\bstyle\s*=", re.IGNORECASE)
+_JS_STYLE_ATTR_RX = re.compile(
+    r"""(?:\bstyle\s*=|setAttribute\s*\(\s*['"]style['"]|\.style\.cssText\s*=)""",
+    re.IGNORECASE,
+)
 
 
 def _iter_py(root: pathlib.Path) -> list[pathlib.Path]:

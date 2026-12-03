@@ -31,17 +31,32 @@ SLUG_RX = re.compile(r"^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$")
 _XML_ILLEGAL_RX = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff\ufffe\uffff]")
 _TAG_STRIP_RX = re.compile(r"<[^>]+>")
 _SVG_STRIP_RX = re.compile(r"<svg\b.*?</svg>", re.IGNORECASE | re.DOTALL)
-_URL_ATTRS = frozenset({"href", "src", "xlink:href", "formaction"})
-_FRAGMENT_FORBIDDEN_TAGS = frozenset({"script", "style", "iframe", "object", "embed", "base", "meta"})
-_PUBLIC_FORBIDDEN_TAGS = frozenset({"style", "iframe", "object", "embed", "base"})
+_SITE_URL_RX = re.compile(r"https?://[^\s)>\"']+")
+_URL_ATTRS = frozenset({"href", "src", "xlink:href", "formaction", "action", "srcset", "poster", "ping"})
+_VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"})
+_RAW_DATA_TAGS = frozenset({"title", "textarea", "xmp", "noembed", "noframes"})
+_SVG_ACTIVE_TAGS = frozenset({"foreignobject", "set", "animate", "animatetransform", "animatemotion"})
+_FRAGMENT_FORBIDDEN_TAGS = frozenset({
+    "script", "style", "iframe", "object", "embed", "base", "meta", "link",
+    *_RAW_DATA_TAGS, *_SVG_ACTIVE_TAGS,
+})
+_PUBLIC_FORBIDDEN_TAGS = frozenset({
+    "style", "iframe", "object", "embed", "base", "textarea", "xmp", "noembed", "noframes",
+    *_SVG_ACTIVE_TAGS,
+})
+_SAFE_META_NAMES = frozenset({"viewport", "description", "theme-color"})
 
-PUBLIC_HEADERS = (
-    "/*\n"
-    "  Content-Security-Policy: default-src 'none'; script-src 'self'; "
+CSP = (
+    "default-src 'none'; script-src 'self'; "
     "style-src 'self' https://api.fontshare.com https://cdn.fontshare.com; "
     "font-src https://cdn.fontshare.com https://api.fontshare.com; "
     "img-src 'self' data:; "
-    "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n"
+    "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+)
+
+PUBLIC_HEADERS = (
+    "/*\n"
+    f"  Content-Security-Policy: {CSP}\n"
     "  X-Content-Type-Options: nosniff\n"
     "  Referrer-Policy: no-referrer\n"
     "  X-Frame-Options: DENY\n"
@@ -76,9 +91,13 @@ def utc_now() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _has_ctrl(s: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in s)
+
+
 def _safe_http_url(raw: object) -> str:
     s = str(raw or "").strip()
-    if not s or len(s) > 500 or any(ch.isspace() or ord(ch) < 32 for ch in s):
+    if not s or len(s) > 500 or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in s):
         return ""
     try:
         parsed = urlsplit(s)
@@ -89,21 +108,42 @@ def _safe_http_url(raw: object) -> str:
     return s
 
 
-def _safe_attr_url(tag: str, attr_name: str, val: str, attrs_map: dict[str, str]) -> bool:
-    s = (val or "").strip()
+def _is_safe_single_url(s: str, *, allow_icon_svg: bool = False) -> bool:
     if not s:
         return True
-    if tag == "link" and attr_name == "href" and attrs_map.get("rel", "").lower() == "icon":
-        return s.startswith("data:image/svg+xml,")
+    if _has_ctrl(s):
+        return False
+    if allow_icon_svg and s.startswith("data:image/svg+xml,"):
+        return True
+    if s.startswith("\\") or s.startswith("//") or s.startswith("/\\") or s.startswith("\\/"):
+        return False
     if s.startswith(("#", "/", "./", "../")):
-        return not s.startswith("//")
+        return True
     try:
         parsed = urlsplit(s)
     except ValueError:
         return False
     if not parsed.scheme:
-        return True
+        return not parsed.netloc
     return parsed.scheme.lower() in ("http", "https")
+
+
+def _safe_attr_url(tag: str, attr_name: str, val: str, attrs_map: dict[str, str]) -> bool:
+    s = (val or "").strip()
+    if not s:
+        return True
+    if _has_ctrl(s):
+        return False
+    if attr_name == "srcset":
+        for candidate in s.split(","):
+            tok = candidate.strip().split(None, 1)[0] if candidate.strip() else ""
+            if tok and not _is_safe_single_url(tok):
+                return False
+        return True
+    if attr_name == "ping":
+        return all(_is_safe_single_url(tok) for tok in s.split())
+    allow_icon = tag == "link" and attr_name == "href" and attrs_map.get("rel", "").strip().lower() == "icon"
+    return _is_safe_single_url(s, allow_icon_svg=allow_icon)
 
 
 class _CspHtmlInspector(HTMLParser):
@@ -112,33 +152,74 @@ class _CspHtmlInspector(HTMLParser):
         self.label = label
         self.full_document = full_document
         self.issues: list[str] = []
+        self._stack: list[str] = []
 
-    def _check_tag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+    def _in_foreign(self) -> bool:
+        return any(t in ("svg", "math") for t in self._stack)
+
+    def _in_head(self) -> bool:
+        return "head" in self._stack
+
+    def _check_tag(self, tag: str, attrs: list[tuple[str, str | None]], self_closing: bool) -> None:
         t = (tag or "").lower()
         ln = self.getpos()[0]
         forbidden = _PUBLIC_FORBIDDEN_TAGS if self.full_document else _FRAGMENT_FORBIDDEN_TAGS
         if t in forbidden:
             self.issues.append(f"{self.label}:{ln}: <{t}> element breaks strict CSP")
-        attr_map = {str(k or "").lower(): (v or "") for k, v in attrs if k}
-        if t == "script" and self.full_document:
-            src = attr_map.get("src", "").strip()
-            if not src or not (src.startswith("/") and not src.startswith("//")):
-                self.issues.append(f"{self.label}:{ln}: <script> must load a local same-origin src")
+        if self.full_document and t == "title":
+            if self._in_foreign() or not self._in_head():
+                self.issues.append(f"{self.label}:{ln}: <title> outside document <head> breaks strict CSP")
+
+        seen_attrs: set[str] = set()
+        first_attrs: dict[str, str] = {}
         for k, v in attrs:
             aname = str(k or "").strip().lower()
             aval = v or ""
+            if not aname:
+                continue
+            if aname in seen_attrs:
+                self.issues.append(f"{self.label}:{ln}: duplicate attribute '{aname}' on <{t}>")
+                continue
+            seen_attrs.add(aname)
+            first_attrs[aname] = aval
+
+        if t == "script" and self.full_document:
+            src = first_attrs.get("src", "").strip()
+            if (not src or _has_ctrl(src) or not src.startswith("/")
+                    or src.startswith(("//", "/\\"))):
+                self.issues.append(f"{self.label}:{ln}: <script> must load a local same-origin src")
+
+        if t == "meta" and self.full_document:
+            if "http-equiv" in first_attrs:
+                self.issues.append(f"{self.label}:{ln}: <meta http-equiv> forbidden under strict CSP")
+            elif "charset" not in first_attrs:
+                mname = first_attrs.get("name", "").strip().lower()
+                if mname not in _SAFE_META_NAMES:
+                    self.issues.append(f"{self.label}:{ln}: unexpected <meta name={mname!r}>")
+
+        for aname, aval in first_attrs.items():
             if aname == "style":
                 self.issues.append(f"{self.label}:{ln}: inline style= attribute breaks CSP")
             elif aname.startswith("on"):
                 self.issues.append(f"{self.label}:{ln}: inline event handler '{aname}' breaks CSP")
-            elif aname in _URL_ATTRS and not _safe_attr_url(t, aname, aval, attr_map):
+            elif aname in _URL_ATTRS and not _safe_attr_url(t, aname, aval, first_attrs):
                 self.issues.append(f"{self.label}:{ln}: unsafe URL scheme in {aname}= on <{t}>")
 
+        if not self_closing and t not in _VOID_TAGS:
+            self._stack.append(t)
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self._check_tag(tag, attrs)
+        self._check_tag(tag, attrs, self_closing=False)
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self._check_tag(tag, attrs)
+        self._check_tag(tag, attrs, self_closing=True)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = (tag or "").lower()
+        for idx in range(len(self._stack) - 1, -1, -1):
+            if self._stack[idx] == t:
+                del self._stack[idx:]
+                break
 
 
 def inspect_html_csp(html_str: str, label: str, *, full_document: bool = False) -> list[str]:
@@ -171,7 +252,11 @@ def _rfc3339(ts: object) -> str:
     if not s:
         return "1970-01-01T00:00:00Z"
     if len(s) == 10 and s[4] == "-" and s[7] == "-":
-        return f"{s}T00:00:00Z"
+        try:
+            dt.date.fromisoformat(s)
+            return f"{s}T00:00:00Z"
+        except ValueError:
+            return "1970-01-01T00:00:00Z"
     try:
         parsed = dt.datetime.fromisoformat(s[:-1] + "Z" if s.endswith("z") else s)
         if parsed.tzinfo is None:
@@ -433,7 +518,7 @@ def render_index_html(posts: list[dict], *, public: bool, updated_iso: str) -> s
         + '      <kbd aria-hidden="true">/</kbd>\n'
         + "    </label>\n"
         + f'    <div class="seg" id="l-topics" role="group" aria-label="Filter by topic">{"".join(topic_btns)}</div>\n'
-        + f'    <span class="ctrl-count" id="l-count">{len(posts)} explainer{"" if len(posts) == 1 else "s"}</span>\n'
+        + f'    <span class="ctrl-count" id="l-count" aria-live="polite">{len(posts)} explainer{"" if len(posts) == 1 else "s"}</span>\n'
         + "  </div>\n"
         + "</section>\n"
         + '<main class="wrap main-index" id="main" tabindex="-1">\n'
@@ -633,13 +718,21 @@ def build(out_dir: str | None = None, *, public: bool = False, posts_dir: str = 
             os.path.join(pdir, "index.html"),
             render_post_html(p, public=public).encode("utf-8"),
         )
+        post_keep = {"index.html"}
         if p["has_demo"]:
             with open(p["demo_path"], "rb") as src:
                 _write_if_changed(os.path.join(pdir, "demo.js"), src.read())
-        else:
-            stale_demo = os.path.join(pdir, "demo.js")
-            if os.path.exists(stale_demo):
-                os.remove(stale_demo)
+            post_keep.add("demo.js")
+        for sub in os.listdir(pdir):
+            if sub not in post_keep:
+                sub_full = os.path.join(pdir, sub)
+                if os.path.isdir(sub_full):
+                    shutil.rmtree(sub_full, ignore_errors=True)
+                else:
+                    try:
+                        os.remove(sub_full)
+                    except OSError:
+                        pass
         keep_names.add(p["slug"])
 
     if public:
@@ -659,7 +752,7 @@ def build(out_dir: str | None = None, *, public: bool = False, posts_dir: str = 
         keep_names.update({"_headers", "posts.json", "feed.xml", "llms.txt", "robots.txt", "sitemap.xml"})
 
     for name in os.listdir(target):
-        if name not in keep_names and not name.startswith("."):
+        if name not in keep_names:
             full = os.path.join(target, name)
             if os.path.isdir(full):
                 shutil.rmtree(full, ignore_errors=True)
@@ -681,8 +774,16 @@ def verify_public_build(public_dir: str = SITE_PUBLIC) -> list[str]:
         if not os.path.isfile(p) or os.path.getsize(p) <= 0:
             issues.append(f"missing or empty public file: {name}")
 
+    hdr_path = os.path.join(public_dir, "_headers")
+    if os.path.isfile(hdr_path):
+        with open(hdr_path, encoding="utf-8") as f:
+            hdrs = f.read()
+        if "Content-Security-Policy:" not in hdrs or "X-Content-Type-Options: nosniff" not in hdrs:
+            issues.append("_headers missing required CSP or nosniff directive")
+
     host_paths = [hp for hp in dict.fromkeys((os.path.expanduser("~"), ROOT)) if hp and len(hp) > 4]
     published_slugs: set[str] = set()
+    interactive_slugs: set[str] = set()
 
     pj = os.path.join(public_dir, "posts.json")
     if os.path.isfile(pj):
@@ -692,21 +793,29 @@ def verify_public_build(public_dir: str = SITE_PUBLIC) -> list[str]:
             if any(hp in raw for hp in host_paths):
                 issues.append("posts.json leaked local host path")
             payload = json.loads(raw)
-            for item in payload.get("posts") or []:
-                slug = str(item.get("slug") or "")
-                if item.get("status") != "published":
-                    issues.append(f"draft post leaked into posts.json: {slug}")
-                    break
-                if not SLUG_RX.fullmatch(slug):
-                    issues.append(f"invalid slug in posts.json: {slug!r}")
-                    break
-                published_slugs.add(slug)
+            if not isinstance(payload, dict) or not isinstance(payload.get("posts"), list):
+                issues.append("posts.json must be a JSON object with a posts list")
+            else:
+                for item in payload["posts"]:
+                    if not isinstance(item, dict):
+                        issues.append("posts.json contains non-object post entry")
+                        break
+                    slug = str(item.get("slug") or "")
+                    if item.get("status") != "published":
+                        issues.append(f"draft post leaked into posts.json: {slug}")
+                        break
+                    if not SLUG_RX.fullmatch(slug):
+                        issues.append(f"invalid slug in posts.json: {slug!r}")
+                        break
+                    published_slugs.add(slug)
+                    if item.get("interactive"):
+                        interactive_slugs.add(slug)
+                if payload.get("count") != len(published_slugs):
+                    issues.append("posts.json count does not match published posts length")
         except (OSError, ValueError) as exc:
             issues.append(f"posts.json invalid: {exc}")
 
     for entry in os.listdir(public_dir):
-        if entry.startswith("."):
-            continue
         full = os.path.join(public_dir, entry)
         if os.path.isdir(full):
             if entry not in published_slugs:
@@ -714,8 +823,25 @@ def verify_public_build(public_dir: str = SITE_PUBLIC) -> list[str]:
         elif entry not in required:
             issues.append(f"unexpected file in public build: {entry}")
 
+    for slug in sorted(published_slugs):
+        pdir = os.path.join(public_dir, slug)
+        if not os.path.isfile(os.path.join(pdir, "index.html")):
+            issues.append(f"missing index.html for published post: {slug}")
+            continue
+        expected_sub = {"index.html"} | ({"demo.js"} if slug in interactive_slugs else set())
+        if slug in interactive_slugs and not os.path.isfile(os.path.join(pdir, "demo.js")):
+            issues.append(f"missing demo.js for interactive post: {slug}")
+        for sub in os.listdir(pdir):
+            if sub not in expected_sub or os.path.isdir(os.path.join(pdir, sub)):
+                issues.append(f"unexpected entry in public post folder {slug}: {sub}")
+
     expected_post_urls = {f"{SITE_URL}/{slug}/" for slug in published_slugs}
-    for xml_name, expected_root, url_tag in (("feed.xml", "feed", "id"), ("sitemap.xml", "urlset", "loc")):
+    allowed_site_urls = {
+        f"{SITE_URL}/", f"{SITE_URL}/posts.json", f"{SITE_URL}/feed.xml",
+        f"{SITE_URL}/llms.txt", f"{SITE_URL}/sitemap.xml",
+        *expected_post_urls,
+    }
+    for xml_name, expected_root in (("feed.xml", "feed"), ("sitemap.xml", "urlset")):
         xp = os.path.join(public_dir, xml_name)
         if os.path.isfile(xp):
             try:
@@ -725,15 +851,25 @@ def verify_public_build(public_dir: str = SITE_PUBLIC) -> list[str]:
                 if tag != expected_root and not tag.endswith("}" + expected_root):
                     issues.append(f"{xml_name} unexpected root tag: {tag}")
                 for elem in root.iter():
-                    if elem.tag == url_tag or elem.tag.endswith("}" + url_tag):
+                    local = elem.tag.rsplit("}", 1)[-1]
+                    if local in ("id", "loc"):
                         txt = (elem.text or "").strip()
-                        if txt.startswith(SITE_URL + "/") and txt not in (
-                            f"{SITE_URL}/", f"{SITE_URL}/posts.json", f"{SITE_URL}/feed.xml", f"{SITE_URL}/llms.txt",
-                            *expected_post_urls,
-                        ):
-                            issues.append(f"{xml_name} contains unpublished URL: {txt}")
+                        if txt and txt not in allowed_site_urls:
+                            issues.append(f"{xml_name} contains unexpected <{local}> URL: {txt}")
+                    elif local == "link":
+                        href = (elem.attrib.get("href") or "").strip()
+                        if href and href not in allowed_site_urls:
+                            issues.append(f"{xml_name} contains unexpected link href: {href}")
             except (OSError, ET.ParseError) as exc:
                 issues.append(f"{xml_name} invalid XML: {exc}")
+
+    llms_path = os.path.join(public_dir, "llms.txt")
+    if os.path.isfile(llms_path):
+        with open(llms_path, encoding="utf-8") as f:
+            llms_txt = f.read()
+        for url in _SITE_URL_RX.findall(llms_txt):
+            if url.startswith(SITE_URL) and url not in allowed_site_urls:
+                issues.append(f"llms.txt references unpublished URL: {url}")
 
     for text_name in ("feed.xml", "sitemap.xml", "llms.txt"):
         tp = os.path.join(public_dir, text_name)
@@ -756,7 +892,7 @@ def verify_public_build(public_dir: str = SITE_PUBLIC) -> list[str]:
                     txt = f.read()
                 if any(hp in txt for hp in host_paths):
                     issues.append(f"{rel} leaked local host path")
-                if "class=\"draft-banner\"" in txt or "class=\"badge b-draft\"" in txt:
+                if 'class="draft-banner"' in txt or 'class="badge b-draft"' in txt:
                     issues.append(f"{rel} contains draft marker")
                 issues.extend(inspect_html_csp(txt, rel, full_document=True))
     return issues

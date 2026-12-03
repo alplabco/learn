@@ -64,7 +64,7 @@
 <section class="demo" id="kv-demo" aria-label="Interactive LLM memory calculator">
   <div class="demo-head">
     <span class="demo-title">Memory Budget Estimator (GQA Transformer Baseline)</span>
-    <span class="demo-tier" id="kv-tier">Workstation 32–64 GB</span>
+    <span class="demo-tier" id="kv-tier" aria-live="polite">Workstation 32–64 GB</span>
   </div>
 
   <div class="demo-controls">
@@ -113,7 +113,7 @@
     </div>
   </div>
 
-  <div class="demo-readouts">
+  <div class="demo-readouts" aria-live="polite">
     <div class="demo-stat">
       <div class="demo-stat-k">Weights</div>
       <div class="demo-stat-v" id="kv-out-w">17.6 GB</div>
@@ -133,23 +133,24 @@
   </div>
 
   <div class="demo-bar-wrap">
-    <svg class="demo-bar-svg" viewBox="0 0 600 28" role="img" aria-label="Weights versus KV cache proportion bar">
+    <svg id="kv-bar-svg" class="demo-bar-svg" viewBox="0 0 600 28" preserveAspectRatio="none" role="img" aria-label="Memory bar: 17.6 GB weights and 8.6 GB KV cache out of 128 GB scale">
       <rect x="0" y="2" width="600" height="24" class="svg-bar-track"/>
-      <rect id="kv-bar-w" x="0" y="2" width="200" height="24" class="svg-bar-weights"/>
-      <rect id="kv-bar-kv" x="200" y="2" width="100" height="24" class="svg-bar-kv"/>
+      <rect id="kv-bar-w" x="0" y="2" width="83" height="24" class="svg-bar-weights"/>
+      <rect id="kv-bar-kv" x="83" y="2" width="40" height="24" class="svg-bar-kv"/>
     </svg>
     <div class="demo-legend">
       <span><span class="demo-dot demo-dot-w"></span>Static model weights</span>
       <span><span class="demo-dot demo-dot-kv"></span>Active context KV cache</span>
+      <span id="kv-scale-lbl">Scale: 0–128 GB</span>
     </div>
   </div>
 
-  <p class="demo-note" id="kv-note"></p>
+  <p class="demo-note" id="kv-note" aria-live="polite">Weights dominate memory here (67%). Dropping weight precision yields the biggest memory and token-throughput win.</p>
 </section>
 
 <h2>3. Practical sizing rules of thumb</h2>
 <ul>
   <li><strong>Quantization helps decode speed as well as size:</strong> Autoregressive generation is usually memory-bandwidth-bound. Moving a 32B model from FP16 (64 GB) to Q4 (~18 GB) gives nearly 3–4× fewer bytes streamed per output token.</li>
-  <li><strong>Long context flips the bottleneck:</strong> Notice in the estimator above that pushing an 8B Q4 model from 4K to 128K shifts memory from ~5 GB (fits anywhere) to ~24+ GB (exceeds a 16 GB laptop budget) unless the KV cache is quantized or compacted.</li>
+  <li><strong>Long context flips the bottleneck:</strong> Notice in the estimator above that pushing an 8B Q4 model from 4K to 128K shifts total memory from ~5–6 GB (fits anywhere) to ~24+ GB (exceeds a 16 GB laptop budget) unless the KV cache is quantized or compacted.</li>
   <li><strong>Architectural multipliers matter:</strong> Models with Grouped-Query Attention (GQA) or Multi-Head Latent Attention (MLA) shrink the KV cache by 4–8× relative to older Multi-Head Attention architectures — check the architecture, not just the parameter count.</li>
 </ul>

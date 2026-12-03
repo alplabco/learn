@@ -63,6 +63,11 @@
     el("kv-bar-w").setAttribute("width", String(Math.min(600, barW)));
     el("kv-bar-kv").setAttribute("x", String(Math.min(600, barW)));
     el("kv-bar-kv").setAttribute("width", String(Math.max(0, Math.min(600 - barW, barKv))));
+    el("kv-bar-svg").setAttribute(
+      "aria-label",
+      `Memory bar: ${weightsGb.toFixed(1)} GB weights and ${kvGb.toFixed(1)} GB KV cache out of ${Math.round(maxScale)} GB scale`,
+    );
+    el("kv-scale-lbl").textContent = `Scale: 0–${Math.round(maxScale)} GB`;
 
     const advice = kvPct >= 35
       ? `At ${CTX_LABEL[state.ctxIdx]} context, the KV cache consumes ${kvPct}% of active tensor memory — quantizing KV to Q8 or capping context dramatically reduces memory pressure.`
@@ -91,6 +96,7 @@
   bindPills("kv-wprec-pills", "data-wprec", "wprec");
   bindPills("kv-kprec-pills", "data-kprec", "kprec");
 
+  el("kv-ctx").value = String(state.ctxIdx);
   el("kv-ctx").addEventListener("input", (e) => {
     state.ctxIdx = Number(e.target.value);
     update();

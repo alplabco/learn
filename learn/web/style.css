@@ -458,6 +458,7 @@ code {
 
 /* ---------- footer ---------- */
 .sitefoot { background: var(--blue); color: var(--paper); padding-block: 26px; }
+.sitefoot a:focus-visible { outline-color: var(--paper); }
 .foot-inner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 24px; }
 .foot-brand { display: flex; align-items: baseline; gap: 12px; font-size: 12.5px; color: color-mix(in srgb, var(--paper) 82%, transparent); }
 .brand-foot { color: var(--paper); font-weight: 700; font-size: 15px; }
@@ -470,8 +471,15 @@ code {
   .controls { position: static; }
   .stamp, .search kbd { display: none; }
   .search { max-width: none; }
+  .figure { overflow-x: auto; }
+  .figure svg { min-width: 560px; }
   .demo-controls { grid-template-columns: 1fr; }
   .demo-readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .demo-stat:nth-child(2) { border-right: 0; }
   .demo-stat:nth-child(-n+2) { border-bottom: 1px solid var(--rule); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .post-link { transition: none; }
 }

@@ -58,8 +58,7 @@ class LearnTest(unittest.TestCase):
         self.assertEqual(build.verify_public_build(self.public_dir), [])
         self.assertFalse(os.path.exists(os.path.join(self.public_dir, "attention-basics")))
         with open(os.path.join(self.public_dir, "index.html"), encoding="utf-8") as f:
-            pub_index = f.read()
-            self.assertNotIn("learn.cli preview", pub_index)
+            self.assertNotIn("learn.cli preview", f.read())
         with open(os.path.join(self.public_dir, "feed.xml"), encoding="utf-8") as f:
             feed_empty = f.read()
             self.assertIn("<author><name>AlpLab</name></author>", feed_empty)
@@ -87,7 +86,7 @@ class LearnTest(unittest.TestCase):
             cli.main(["--posts-dir", self.posts_dir, "unpublish", "attention-basics"])
         self.assertFalse(os.path.exists(os.path.join(self.public_dir, "attention-basics")))
 
-    def test_html_parser_csp_bypass_vectors_and_verify_public_build_gates(self):
+    def test_html_parser_hardening_against_rcdata_duplicate_and_url_bypasses(self):
         bypass_vectors = [
             '<div style="color:red">hi</div>',
             '<button onclick="alert(1)">x</button>',
@@ -96,15 +95,37 @@ class LearnTest(unittest.TestCase):
             '<style>body{background:red}</style>',
             '<a href="javascript:alert(1)">bad</a>',
             '<script>alert(1)</script>',
+            '<svg><title><script>alert(1)</script></title></svg>',
+            '<svg><title><img src=x onerror=alert(1)></title></svg>',
+            '<xmp><script>alert(1)</script></xmp>',
+            '<a href="\x01//evil.com">ctrl-proto</a>',
+            '<a href="/\\evil.com">backslash</a>',
+            '<a href="\\\\evil.com">double-backslash</a>',
+            '<a href="\\/evil.com">slash-back</a>',
+            '<form action="javascript:alert(1)">x</form>',
+            '<svg><set attributeName="href" to="javascript:alert(1)"/></svg>',
+            '<link rel="icon" href="data:image/svg+xml,oops">',
+            '<img srcset="https://ok.com/a.png 1x, javascript:alert(1) 2x">',
         ]
         for vec in bypass_vectors:
             with self.assertRaises(ValueError, msg=f"expected block for {vec!r}"):
                 build.validate_fragment(vec, "bad-post")
 
+        doc_vectors = [
+            '<html><head><title>t</title></head><body><script src="https://evil.com/x.js" src="/ok.js"></script></body></html>',
+            '<html><head><link rel="stylesheet" rel="icon" href="data:image/svg+xml,<svg/>"></head><body></body></html>',
+            '<html><head><meta http-equiv="refresh" content="0;url=https://evil.com"></head><body></body></html>',
+            '<html><head></head><body><svg><title>x</title></svg></body></html>',
+            '<html><head><title>t</title></head><body><script src="/\\evil.com/x.js"></script></body></html>',
+        ]
+        for doc in doc_vectors:
+            self.assertTrue(build.inspect_html_csp(doc, "doc.html", full_document=True), f"expected block for {doc!r}")
+
+    def test_verify_public_build_gates_stray_dotfiles_subdirs_feeds_and_bad_json(self):
         pub = build.build(out_dir=self.public_dir, public=True, posts_dir=self.posts_dir)
         self.assertEqual(pub["count"], 0)
 
-        # Stray unpublished folder is caught even if posts.json looks empty
+        # Stray unpublished folder is caught
         stray = os.path.join(self.public_dir, "secret-draft")
         os.makedirs(stray, exist_ok=True)
         with open(os.path.join(stray, "index.html"), "w", encoding="utf-8") as f:
@@ -112,17 +133,26 @@ class LearnTest(unittest.TestCase):
         self.assertTrue(any("unexpected directory" in i for i in build.verify_public_build(self.public_dir)))
         shutil.rmtree(stray)
 
-        # Inline script / host path / draft marker caught in HTML
-        with open(os.path.join(self.public_dir, "index.html"), "w", encoding="utf-8") as f:
-            f.write('<html><body><div class="draft-banner">oops</div><script>alert(1)</script></body></html>')
-        issues = build.verify_public_build(self.public_dir)
-        self.assertTrue(any("draft marker" in i for i in issues))
-        self.assertTrue(any("local same-origin src" in i for i in issues))
+        # Stray root dotfile is caught
+        dot = os.path.join(self.public_dir, ".env")
+        with open(dot, "w", encoding="utf-8") as f:
+            f.write("SECRET=1\n")
+        self.assertTrue(any("unexpected file" in i for i in build.verify_public_build(self.public_dir)))
+        os.remove(dot)
 
-        # Rebuild clean, then test draft entry inside posts.json
+        # Unpublished URL in llms.txt & non-dict posts.json are caught
+        with open(os.path.join(self.public_dir, "llms.txt"), "a", encoding="utf-8") as f:
+            f.write("- https://learn.alplab.co/secret-draft/\n")
+        self.assertTrue(any("llms.txt references unpublished" in i for i in build.verify_public_build(self.public_dir)))
+
         build.build(out_dir=self.public_dir, public=True, posts_dir=self.posts_dir)
         with open(os.path.join(self.public_dir, "posts.json"), "w", encoding="utf-8") as f:
-            json.dump({"posts": [{"slug": "oops", "status": "draft"}]}, f)
+            json.dump(["not-an-object"], f)
+        self.assertTrue(any("must be a JSON object" in i for i in build.verify_public_build(self.public_dir)))
+
+        build.build(out_dir=self.public_dir, public=True, posts_dir=self.posts_dir)
+        with open(os.path.join(self.public_dir, "posts.json"), "w", encoding="utf-8") as f:
+            json.dump({"count": 0, "posts": [{"slug": "oops", "status": "draft"}]}, f)
         self.assertTrue(any("draft post leaked" in i for i in build.verify_public_build(self.public_dir)))
 
     def test_load_posts_string_tags_and_bad_meta_guards(self):
@@ -143,8 +173,13 @@ class LearnTest(unittest.TestCase):
         self.assertEqual(loaded[0]["tags"], ["kv", "cache"])
         self.assertEqual(loaded[0]["read_minutes"], 1)
         self.assertEqual(loaded[0]["sort_iso"], "2026-12-01T00:00:00Z")
+        self.assertEqual(build._rfc3339("9999-99-99"), "1970-01-01T00:00:00Z")
 
-    def test_sample_kv_cache_draft_and_preview_handler(self):
+    def test_real_posts_public_build_and_preview_handler(self):
+        pub_real = build.build(out_dir=self.public_dir, public=True)
+        self.assertGreaterEqual(pub_real["count"], 1)
+        self.assertEqual(build.verify_public_build(self.public_dir), [])
+
         loc = build.build(out_dir=self.local_dir, public=False)
         self.assertGreaterEqual(loc["count"], 1)
         self.assertTrue(os.path.isfile(os.path.join(self.local_dir, "how-kv-cache-and-quantization-work", "demo.js")))
@@ -155,27 +190,29 @@ class LearnTest(unittest.TestCase):
 
         handler = functools.partial(cli.PreviewHandler, directory=self.local_dir)
         srv = cli.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t = threading.Thread(target=lambda: srv.serve_forever(poll_interval=0.05), daemon=True)
         t.start()
         try:
             port = srv.server_address[1]
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/how-kv-cache-and-quantization-work/") as resp:
-                self.assertEqual(resp.status, 200)
-                self.assertIn("default-src 'none'", resp.headers.get("Content-Security-Policy", ""))
-                self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
-                self.assertIn(b"Memory Budget Estimator", resp.read())
+            with mock.patch.object(cli.PreviewHandler, "log_message"):
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/how-kv-cache-and-quantization-work/", timeout=10) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("default-src 'none'", resp.headers.get("Content-Security-Policy", ""))
+                    self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                    self.assertIn(b"Memory Budget Estimator", resp.read())
 
-            os.makedirs(os.path.join(self.local_dir, "emptydir"), exist_ok=True)
-            for blocked_path, expected_code in (("/.hidden", 404), ("/%2ehidden", 404), ("/emptydir/", 403)):
-                with self.assertRaises(urllib.error.HTTPError) as ctx:
-                    urllib.request.urlopen(f"http://127.0.0.1:{port}{blocked_path}")
-                try:
-                    self.assertEqual(ctx.exception.code, expected_code)
-                finally:
-                    ctx.exception.close()
+                os.makedirs(os.path.join(self.local_dir, "emptydir"), exist_ok=True)
+                for blocked_path, expected_code in (("/.hidden", 404), ("/%2ehidden", 404), ("/emptydir/", 403)):
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(f"http://127.0.0.1:{port}{blocked_path}", timeout=10)
+                    try:
+                        self.assertEqual(ctx.exception.code, expected_code)
+                    finally:
+                        ctx.exception.close()
         finally:
             srv.shutdown()
             srv.server_close()
+            t.join(timeout=2)
 
 
 if __name__ == "__main__":
