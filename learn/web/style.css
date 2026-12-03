@@ -111,15 +111,31 @@ code {
 .brand:hover { text-decoration: none; }
 .brand .sub { font-weight: 500; color: var(--soft); letter-spacing: 0.06em; font-size: 11px; margin-left: 2px; }
 .stamp { font-size: 12px; color: var(--faint); white-space: nowrap; }
-.nav { display: flex; align-items: center; gap: clamp(0.9rem, 2vw, 1.6rem); }
+.nav { display: flex; align-items: center; gap: clamp(0.9rem, 2vw, 1.75rem); }
 .nav a {
+  position: relative;
   color: var(--blue);
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.07em;
   text-transform: uppercase;
   white-space: nowrap;
+  text-decoration: none;
 }
+.nav a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -3px;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: right;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.nav a:hover::after,
+.nav a[aria-current="page"]::after { transform: scaleX(1); transform-origin: left; }
 
 /* ---------- masthead & index controls ---------- */
 .masthead {
@@ -462,8 +478,10 @@ code {
 .foot-inner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px 24px; }
 .foot-brand { display: flex; align-items: baseline; gap: 12px; font-size: 12.5px; color: color-mix(in srgb, var(--paper) 82%, transparent); }
 .brand-foot { color: var(--paper); font-weight: 700; font-size: 15px; }
-.foot-links { display: flex; flex-wrap: wrap; gap: 18px; font-size: 12.5px; font-weight: 500; }
+.foot-links { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; font-size: 12.5px; font-weight: 500; }
 .foot-links a { border-bottom: 1px solid color-mix(in srgb, var(--paper) 40%, transparent); }
+.foot-links a:hover { text-decoration: none; border-bottom-color: var(--paper); }
+.foot-sep { color: color-mix(in srgb, var(--paper) 45%, transparent); user-select: none; }
 
 @media (max-width: 720px) {
   .bar-inner { flex-wrap: wrap; padding-block: 6px; gap: 6px 12px; }
@@ -481,5 +499,5 @@ code {
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .post-link { transition: none; }
+  .post-link, .nav a::after { transition: none; }
 }

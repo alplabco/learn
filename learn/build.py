@@ -407,8 +407,8 @@ def _head_shell(*, title: str, description: str, canonical: str, css_href: str, 
     )
 
 
-def _topbar(*, sub: str, stamp: str, public: bool) -> str:
-    json_link = '<a href="/posts.json">JSON</a>' if public else ""
+def _topbar(*, sub: str, stamp: str, is_index: bool = False) -> str:
+    learn_attr = ' aria-current="page"' if is_index else ""
     return (
         '<header class="bar">\n'
         '  <div class="wrap bar-inner">\n'
@@ -417,9 +417,10 @@ def _topbar(*, sub: str, stamp: str, public: bool) -> str:
         f'      <span class="stamp">{html.escape(stamp)}</span>\n'
         "    </div>\n"
         '    <nav class="nav" aria-label="AlpLab ecosystem">\n'
-        '      <a href="https://radar.alplab.co" target="_blank" rel="noopener">Radar ↗</a>\n'
-        '      <a href="https://radar.alplab.co/models" target="_blank" rel="noopener">Models ↗</a>\n'
-        f'      {json_link}\n'
+        '      <a href="https://radar.alplab.co">Radar</a>\n'
+        '      <a href="https://radar.alplab.co/models">Models</a>\n'
+        f'      <a href="/"{learn_attr}>Learn</a>\n'
+        '      <a href="https://free.alplab.co">Free</a>\n'
         '      <a href="https://alplab.co" target="_blank" rel="noopener">alplab.co ↗</a>\n'
         "    </nav>\n"
         "  </div>\n"
@@ -429,9 +430,10 @@ def _topbar(*, sub: str, stamp: str, public: bool) -> str:
 
 def _footer(*, stamp: str, public: bool) -> str:
     feeds = (
-        '<a href="/feed.xml">Atom feed</a>'
-        '<a href="/posts.json">JSON</a>'
-        '<a href="/llms.txt">llms.txt</a>'
+        '      <span class="foot-sep" aria-hidden="true">·</span>\n'
+        '      <a href="/feed.xml">Atom feed</a>\n'
+        '      <a href="/posts.json">JSON</a>\n'
+        '      <a href="/llms.txt">llms.txt</a>\n'
         if public else ""
     )
     return (
@@ -441,10 +443,13 @@ def _footer(*, stamp: str, public: bool) -> str:
         '      <span class="brand-foot"><span translate="no">ALPLAB</span><span class="sq" aria-hidden="true"></span> LEARN</span>\n'
         f'      <span>{html.escape(stamp)}</span>\n'
         "    </div>\n"
-        '    <nav class="foot-links" aria-label="AlpLab links">\n'
-        f"      {feeds}"
-        '      <a href="https://radar.alplab.co" target="_blank" rel="noopener">radar.alplab.co ↗</a>\n'
+        '    <nav class="foot-links" aria-label="AlpLab ecosystem">\n'
+        '      <a href="https://radar.alplab.co">Radar</a>\n'
+        '      <a href="https://radar.alplab.co/models">Models</a>\n'
+        '      <a href="/">Learn</a>\n'
+        '      <a href="https://free.alplab.co">Free</a>\n'
         '      <a href="https://alplab.co" target="_blank" rel="noopener">alplab.co ↗</a>\n'
+        f"{feeds}"
         "    </nav>\n"
         "  </div>\n"
         "</footer>\n"
@@ -502,7 +507,7 @@ def render_index_html(posts: list[dict], *, public: bool, updated_iso: str) -> s
         head
         + "<body>\n"
         + '<a class="skip-link" href="#main">Skip to explainers</a>\n'
-        + _topbar(sub="LEARN", stamp=stamp, public=public)
+        + _topbar(sub="LEARN", stamp=stamp, is_index=True)
         + '<section class="masthead">\n'
         + '  <div class="wrap">\n'
         + '    <p class="label eyebrow">ALPLAB · VISUAL EXPLAINERS</p>\n'
@@ -559,7 +564,7 @@ def render_post_html(post: dict, *, public: bool) -> str:
         head
         + "<body>\n"
         + '<a class="skip-link" href="#article">Skip to article</a>\n'
-        + _topbar(sub="LEARN", stamp=stamp, public=public)
+        + _topbar(sub="LEARN", stamp=stamp, is_index=False)
         + '<main class="wrap article-wrap" id="article" tabindex="-1">\n'
         + '  <nav class="crumb" aria-label="Breadcrumb"><a href="/">← All visual explainers</a></nav>\n'
         + f"  {draft_banner}\n"

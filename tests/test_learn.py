@@ -179,9 +179,24 @@ class LearnTest(unittest.TestCase):
         pub_real = build.build(out_dir=self.public_dir, public=True)
         self.assertGreaterEqual(pub_real["count"], 1)
         self.assertEqual(build.verify_public_build(self.public_dir), [])
+        with open(os.path.join(self.public_dir, "index.html"), encoding="utf-8") as f:
+            pub_index = f.read()
+        with open(os.path.join(self.public_dir, "how-kv-cache-and-quantization-work", "index.html"), encoding="utf-8") as f:
+            pub_post = f.read()
+        for url in ("https://radar.alplab.co", "https://radar.alplab.co/models", "https://free.alplab.co", "https://alplab.co"):
+            self.assertIn(url, pub_index)
+            self.assertIn(url, pub_post)
+        self.assertIn('<a href="/" aria-current="page">Learn</a>', pub_index)
+        self.assertNotIn('<a href="/" aria-current="page">Learn</a>', pub_post)
+        self.assertIn('class="foot-sep"', pub_index)
+        self.assertIn('/posts.json', pub_index)
 
         loc = build.build(out_dir=self.local_dir, public=False)
         self.assertGreaterEqual(loc["count"], 1)
+        with open(os.path.join(self.local_dir, "index.html"), encoding="utf-8") as f:
+            loc_index = f.read()
+        self.assertNotIn('class="foot-sep"', loc_index)
+        self.assertNotIn('/posts.json', loc_index)
         self.assertTrue(os.path.isfile(os.path.join(self.local_dir, "how-kv-cache-and-quantization-work", "demo.js")))
         with open(os.path.join(self.local_dir, "how-kv-cache-and-quantization-work", "index.html"), encoding="utf-8") as f:
             html_txt = f.read()
