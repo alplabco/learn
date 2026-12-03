@@ -1,0 +1,155 @@
+<p>
+  Parameter count gets all the headlines — <code>8B</code>, <code>32B</code>, <code>70B</code> — yet hardware requirements during real inference regularly surprise engineers. A "small" 14B model can overflow a 24 GB GPU at 128K context, while a quantized 70B model can fit comfortably on a high-memory workstation at short context.
+</p>
+<p>
+  To size hardware accurately, separate memory into two distinct budgets: <strong>static weights</strong> (paid once when loading the checkpoint) and the <strong>dynamic KV cache</strong> (which grows linearly with every token in the active conversation).
+</p>
+
+<h2>1. The two memory budgets inside an LLM</h2>
+<ul>
+  <li><strong>Model weights</strong> stay fixed after load. At <code>FP16</code> (2 bytes/parameter), a 32B model occupies ~64 GB before runtime overhead. Quantizing to 4-bit (<code>Q4</code>, ~0.55 bytes/parameter including scale blocks) shrinks weights nearly 4× to ~17.6 GB.</li>
+  <li><strong>KV cache</strong> stores the attention <em>Keys</em> and <em>Values</em> for every past token across every transformer layer so tokens are not recomputed from scratch on each step.</li>
+</ul>
+
+<figure class="figure">
+  <svg viewBox="0 0 820 250" role="img" aria-label="Diagram comparing LLM prefill phase and token-by-token decode memory traffic">
+    <defs>
+      <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M0 1L10 5L0 9z" class="svg-bar-weights"/>
+      </marker>
+    </defs>
+
+    <rect x="16" y="20" width="235" height="205" class="svg-box"/>
+    <text x="34" y="46" class="svg-label">1 · Static Weights</text>
+    <text x="34" y="68" class="svg-title">Loaded once into VRAM</text>
+    <rect x="34" y="88" width="198" height="32" class="svg-box-accent"/>
+    <text x="133" y="109" text-anchor="middle" class="svg-mono">FP16: ~2.0 B / param</text>
+    <rect x="34" y="128" width="198" height="32" class="svg-box-muted"/>
+    <text x="133" y="149" text-anchor="middle" class="svg-mono">Q8:   ~1.05 B / param</text>
+    <rect x="34" y="168" width="198" height="32" class="svg-box-muted"/>
+    <text x="133" y="189" text-anchor="middle" class="svg-mono">Q4:   ~0.55 B / param</text>
+
+    <line x1="252" y1="122" x2="294" y2="122" class="svg-arrow" marker-end="url(#arr)"/>
+
+    <rect x="298" y="20" width="235" height="205" class="svg-box"/>
+    <text x="316" y="46" class="svg-label">2 · Prefill (Prompt)</text>
+    <text x="316" y="68" class="svg-title">Compute-bound batch pass</text>
+    <text x="316" y="96" class="svg-sub">Processes all input tokens</text>
+    <text x="316" y="114" class="svg-sub">in parallel and writes the</text>
+    <text x="316" y="132" class="svg-sub">initial Key/Value blocks.</text>
+    <rect x="316" y="156" width="198" height="44" class="svg-box-accent"/>
+    <text x="415" y="182" text-anchor="middle" class="svg-mono">KV Alloc: L tokens</text>
+
+    <line x1="534" y1="122" x2="576" y2="122" class="svg-arrow" marker-end="url(#arr)"/>
+
+    <rect x="580" y="20" width="224" height="205" class="svg-box-accent"/>
+    <text x="598" y="46" class="svg-label">3 · Decode (Output)</text>
+    <text x="598" y="68" class="svg-title">Bandwidth-bound loop</text>
+    <text x="598" y="96" class="svg-sub">Every single generated token</text>
+    <text x="598" y="114" class="svg-sub">must stream all weights +</text>
+    <text x="598" y="132" class="svg-sub">read/append the KV cache.</text>
+    <rect x="598" y="156" width="188" height="44" class="svg-box"/>
+    <text x="692" y="182" text-anchor="middle" class="svg-mono">KV grows: L + 1, +2…</text>
+  </svg>
+  <figcaption>
+    <strong>Inference memory flow.</strong> Quantizing weights slashes both footprint and decode memory-bandwidth traffic; capping or quantizing the KV cache protects long-context runs.
+  </figcaption>
+</figure>
+
+<h2>2. Interactive Memory &amp; Hardware Tier Explorer</h2>
+<p>
+  Adjust parameter count, weight quantization, context length, and KV-cache precision below to see how quickly context length shifts the required hardware tier (assuming modern Grouped-Query Attention with 8 KV heads).
+</p>
+
+<section class="demo" id="kv-demo" aria-label="Interactive LLM memory calculator">
+  <div class="demo-head">
+    <span class="demo-title">Memory Budget Estimator (GQA Transformer Baseline)</span>
+    <span class="demo-tier" id="kv-tier">Workstation 32–64 GB</span>
+  </div>
+
+  <div class="demo-controls">
+    <div class="demo-ctrl">
+      <div class="demo-ctrl-head">
+        <span>Model Size</span>
+        <span class="demo-ctrl-val" id="kv-size-val">32B</span>
+      </div>
+      <div class="demo-pills" id="kv-size-pills" role="group" aria-label="Model parameter size">
+        <button type="button" class="demo-pill" data-size="8" aria-pressed="false">8B</button>
+        <button type="button" class="demo-pill" data-size="14" aria-pressed="false">14B</button>
+        <button type="button" class="demo-pill on" data-size="32" aria-pressed="true">32B</button>
+        <button type="button" class="demo-pill" data-size="70" aria-pressed="false">70B</button>
+      </div>
+    </div>
+
+    <div class="demo-ctrl">
+      <div class="demo-ctrl-head">
+        <span>Weight Precision</span>
+        <span class="demo-ctrl-val" id="kv-wprec-val">Q4 (4-bit)</span>
+      </div>
+      <div class="demo-pills" id="kv-wprec-pills" role="group" aria-label="Weight quantization">
+        <button type="button" class="demo-pill" data-wprec="fp16" aria-pressed="false">FP16</button>
+        <button type="button" class="demo-pill" data-wprec="q8" aria-pressed="false">Q8</button>
+        <button type="button" class="demo-pill on" data-wprec="q4" aria-pressed="true">Q4</button>
+      </div>
+    </div>
+
+    <div class="demo-ctrl">
+      <div class="demo-ctrl-head">
+        <label for="kv-ctx">Context Length</label>
+        <span class="demo-ctrl-val" id="kv-ctx-val">32K tokens</span>
+      </div>
+      <input id="kv-ctx" class="demo-range" type="range" min="0" max="5" step="1" value="3" aria-valuetext="32K tokens">
+    </div>
+
+    <div class="demo-ctrl">
+      <div class="demo-ctrl-head">
+        <span>KV Cache Precision</span>
+        <span class="demo-ctrl-val" id="kv-kprec-val">FP16</span>
+      </div>
+      <div class="demo-pills" id="kv-kprec-pills" role="group" aria-label="KV cache precision">
+        <button type="button" class="demo-pill on" data-kprec="fp16" aria-pressed="true">FP16</button>
+        <button type="button" class="demo-pill" data-kprec="q8" aria-pressed="false">Q8 (quantized)</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="demo-readouts">
+    <div class="demo-stat">
+      <div class="demo-stat-k">Weights</div>
+      <div class="demo-stat-v" id="kv-out-w">17.6 GB</div>
+    </div>
+    <div class="demo-stat">
+      <div class="demo-stat-k">KV Cache</div>
+      <div class="demo-stat-v" id="kv-out-kv">8.6 GB</div>
+    </div>
+    <div class="demo-stat">
+      <div class="demo-stat-k">Total (+15% runtime)</div>
+      <div class="demo-stat-v" id="kv-out-total">30.1 GB</div>
+    </div>
+    <div class="demo-stat">
+      <div class="demo-stat-k">KV Share</div>
+      <div class="demo-stat-v" id="kv-out-share">33%</div>
+    </div>
+  </div>
+
+  <div class="demo-bar-wrap">
+    <svg class="demo-bar-svg" viewBox="0 0 600 28" role="img" aria-label="Weights versus KV cache proportion bar">
+      <rect x="0" y="2" width="600" height="24" class="svg-bar-track"/>
+      <rect id="kv-bar-w" x="0" y="2" width="200" height="24" class="svg-bar-weights"/>
+      <rect id="kv-bar-kv" x="200" y="2" width="100" height="24" class="svg-bar-kv"/>
+    </svg>
+    <div class="demo-legend">
+      <span><span class="demo-dot demo-dot-w"></span>Static model weights</span>
+      <span><span class="demo-dot demo-dot-kv"></span>Active context KV cache</span>
+    </div>
+  </div>
+
+  <p class="demo-note" id="kv-note"></p>
+</section>
+
+<h2>3. Practical sizing rules of thumb</h2>
+<ul>
+  <li><strong>Quantization helps decode speed as well as size:</strong> Autoregressive generation is usually memory-bandwidth-bound. Moving a 32B model from FP16 (64 GB) to Q4 (~18 GB) gives nearly 3–4× fewer bytes streamed per output token.</li>
+  <li><strong>Long context flips the bottleneck:</strong> Notice in the estimator above that pushing an 8B Q4 model from 4K to 128K shifts memory from ~5 GB (fits anywhere) to ~24+ GB (exceeds a 16 GB laptop budget) unless the KV cache is quantized or compacted.</li>
+  <li><strong>Architectural multipliers matter:</strong> Models with Grouped-Query Attention (GQA) or Multi-Head Latent Attention (MLA) shrink the KV cache by 4–8× relative to older Multi-Head Attention architectures — check the architecture, not just the parameter count.</li>
+</ul>

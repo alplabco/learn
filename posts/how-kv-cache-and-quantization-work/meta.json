@@ -1,0 +1,20 @@
+{
+  "slug": "how-kv-cache-and-quantization-work",
+  "title": "Why Model Size Isn't Memory Size: Weights, KV Cache, and Quantization",
+  "subtitle": "How parameter count, weight precision, and context length combine to decide what hardware a language model actually requires.",
+  "topic": "ai-systems",
+  "tags": ["llm", "kv-cache", "quantization", "inference", "memory"],
+  "status": "draft",
+  "published_at": "",
+  "updated_at": "2026-12-03T10:00:00Z",
+  "sources": [
+    {
+      "label": "AlpLab Model Catalogue",
+      "url": "https://radar.alplab.co/models"
+    },
+    {
+      "label": "AlpLab Radar",
+      "url": "https://radar.alplab.co/"
+    }
+  ]
+}
